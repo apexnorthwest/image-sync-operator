@@ -1,5 +1,28 @@
 # Changelog of releases (newest at the top)
 
+## Release 0.3.0
+**Warning**: The apigroup of the CRD has changed to imagesyncop.dev so direct upgrade from
+versions before this one are not fully supported. You will have to uninstall and reinstall
+the operator and all CRDs and CRs to use imagesyncop.dev/v1beta1 to maintain function.
+
+You *can* upgrade the operator in place using a helm upgrade but it will delete all
+ImageSync CRs from your cluster so you should back them up before the upgrade.
+
+Despite that, we strongly recommend upgrading as many bugs were fixed in this release with
+regards to the chart and job processor.
+
+Additionally if you are using the extra skopeo options setting with `--flag value` you will
+have to switch to `--flag=value` or your job will be rejected. This is to improve protection
+against shell injections on the job pods.
+
+### Other notable changes
+- Fix for critical bug where the operator does not function correctly in namespaced mode while
+  watching more than one namespace.
+- Various other fixes for bugs in the chart and operator.
+- Skopeo options with values must use `--flag=value`; bare boolean flags remain supported.
+  Shell quoting, expansions, and special characters are rejected. Existing ImageSyncs
+  using unsupported syntax are rejected and their owned Jobs and CronJobs are removed.
+
 ## Release 0.2.0
 Full rewrite of the test suite and extensive rewrite of operator code due to the many bugs
 identified as part of that process. This version is far more stable than previous iterations.

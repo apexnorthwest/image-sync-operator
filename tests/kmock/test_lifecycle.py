@@ -118,7 +118,7 @@ async def test_spec_change_reruns_the_sync(cluster: FakeCluster, api: ApiClient,
     await api.patch("imagesyncs", NAMESPACE, "alpine", {"spec": {"destination": {"image": new_dest}}})
     await wait_for(lambda: cluster.calls_for("jobs", "delete"), timeout=15, desc="old job deleted", operator=operator)
     job = await wait_for(lambda: job_of(cluster), desc="new job", operator=operator)
-    assert new_dest in job["spec"]["template"]["spec"]["containers"][0]["command"][2]
+    assert f"docker://{new_dest}" in job["spec"]["template"]["spec"]["containers"][0]["command"]
     assert status_of(cluster)["ready"] is False
 
 
@@ -138,7 +138,7 @@ async def test_spec_change_cleans_up_truncated_job_and_cronjob_names(
         desc="replacement job",
         operator=operator,
     )
-    assert destination in job["spec"]["template"]["spec"]["containers"][0]["command"][2]
+    assert f"docker://{destination}" in job["spec"]["template"]["spec"]["containers"][0]["command"]
     assert cronjob_of(cluster, name) is None
 
 
@@ -172,7 +172,7 @@ async def test_deleting_the_imagesync_removes_job_and_cronjob(
     cronjob = cronjob_of(cluster)
     assert owner is not None and job is not None and cronjob is not None
     expected_ref = {
-        "apiVersion": "imagesync.apexnw.dev/v1alpha1",
+        "apiVersion": "imagesyncop.dev/v1alpha1",
         "kind": "ImageSync",
         "name": "alpine",
         "uid": owner["metadata"]["uid"],

@@ -5,6 +5,7 @@
 use crate::config::SkopeoConfig;
 use crate::error::{OpError, Result};
 use crate::imagesync::ImageSync;
+use crate::skopeo;
 use k8s_openapi::api::batch::v1::{CronJob, CronJobSpec, JobSpec, JobTemplateSpec};
 use k8s_openapi::api::core::v1::{
     Container, PodSpec, PodTemplateSpec, SecretVolumeSource, Volume, VolumeMount,
@@ -58,7 +59,7 @@ pub async fn get_cronjob_for_imagesync(
     let cronjoblist = jobs
         .list(
             &kube::api::ListParams::default()
-                .labels(&format!("imagesync.apexnw.dev/imagesync-cron={}", basename)),
+                .labels(&format!("imagesyncop.dev/imagesync-cron={}", basename)),
         )
         .await?;
     if cronjoblist.items.len() == 1 {
@@ -88,22 +89,7 @@ pub async fn generate_cronjob_object(
         obj.metadata.name.as_ref().unwrap().to_string()
     };
     let mut containers = Vec::<Container>::new();
-    let mut command: Vec<String> = Vec::<String>::new();
-    command.push("/bin/bash".to_string());
-    command.push("-c".to_string());
-    command.push(r#"cat >> /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem <<EOF
-{ca_trust_bundle}
-EOF
-skopeo copy --src-cert-dir /etc/pki/ca-trust/extracted/pem --dest-cert-dir /etc/pki/ca-trust/extracted/pem {debug} {preserve_digests} {all_architectures} {src_options} {dest_options} {extra_arguments} docker://{src} docker://{dest}"#
-                    .replace("{debug}", if debug { "--debug" } else { "" })
-                    .replace("{ca_trust_bundle}", config.ca_trust_bundle.as_ref().map_or("", |s| s))
-                    .replace("{preserve_digests}", if obj.spec.preserve_digests.unwrap_or(false) { "--preserve-digests" } else { "" })
-                    .replace("{all_architectures}", if obj.spec.all_architectures.unwrap_or(false) { "--all" } else { "" })
-                    .replace("{src_options}", if obj.spec.source.registry_login_secret.is_some() { "--src-authfile /creds/src/.dockerconfigjson" } else { "" })
-                    .replace("{dest_options}", if obj.spec.destination.registry_login_secret.is_some() { "--dest-authfile /creds/dest/.dockerconfigjson" } else { "" })
-                    .replace("{src}", &obj.spec.source.image)
-                    .replace("{dest}", &obj.spec.destination.image)
-                    .replace("{extra_arguments}", obj.spec.extra_skopeo_arguments.as_ref().map_or("", |s| s)));
+    let command = skopeo::command(&obj.spec, config, debug);
     containers.push(Container {
         name: "skopeo".to_string(),
         image: Some(config.image.clone()),
@@ -128,7 +114,7 @@ skopeo copy --src-cert-dir /etc/pki/ca-trust/extracted/pem --dest-cert-dir /etc/
     let jobtemplate = JobTemplateSpec {
         metadata: Some(ObjectMeta {
             labels: Some(BTreeMap::from([(
-                "imagesync.apexnw.dev/imagesync-cron".to_string(),
+                "imagesyncop.dev/imagesync-cron".to_string(),
                 basename.clone(),
             )])),
             ..Default::default()
@@ -137,7 +123,7 @@ skopeo copy --src-cert-dir /etc/pki/ca-trust/extracted/pem --dest-cert-dir /etc/
             template: PodTemplateSpec {
                 metadata: Some(ObjectMeta {
                     labels: Some(BTreeMap::from([(
-                        "imagesync.apexnw.dev/imagesync-cron".to_string(),
+                        "imagesyncop.dev/imagesync-cron".to_string(),
                         basename.clone(),
                     )])),
                     ..Default::default()
@@ -178,7 +164,7 @@ skopeo copy --src-cert-dir /etc/pki/ca-trust/extracted/pem --dest-cert-dir /etc/
         metadata: ObjectMeta {
             name: Some(format!("imagesync-{}", basename)),
             labels: Some(BTreeMap::from([(
-                "imagesync.apexnw.dev/imagesync-cron".to_string(),
+                "imagesyncop.dev/imagesync-cron".to_string(),
                 basename.clone(),
             )])),
             ..Default::default()

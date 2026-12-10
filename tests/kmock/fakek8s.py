@@ -27,7 +27,7 @@ from kmock._internal.references import ResourceInfo
 
 CRD_PATH = pathlib.Path(__file__).resolve().parents[2] / "crds" / "imagesyncs.yaml"
 
-GROUP = "imagesync.apexnw.dev"
+GROUP = "imagesyncop.dev"
 IMAGESYNCS = resource(GROUP, "v1alpha1", "imagesyncs")
 JOBS = resource("batch", "v1", "jobs")
 CRONJOBS = resource("batch", "v1", "cronjobs")

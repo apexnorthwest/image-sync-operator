@@ -42,7 +42,7 @@ def _without(path: str) -> dict[str, Any]:
     "manifest",
     [
         pytest.param(
-            {"apiVersion": "imagesync.apexnw.dev/v1alpha1", "kind": "ImageSync", "metadata": {"name": "x"}}, id="no-spec"
+            {"apiVersion": "imagesyncop.dev/v1alpha1", "kind": "ImageSync", "metadata": {"name": "x"}}, id="no-spec"
         ),
         pytest.param(_without("spec.source"), id="no-source"),
         pytest.param(_without("spec.destination"), id="no-destination"),

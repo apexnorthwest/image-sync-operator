@@ -11,14 +11,28 @@ To accomplish this, the operator creates Jobs and CronJobs that leverage Skopeo 
 The operator fully supports cluster-scoped, namespace-scoped, and multi-namespace-scoped modes. The operator only permits one instance to run in a given namespace to avoid collisions.
 
 ## Usage
-This project is still a work in progress, and should be considered beta. Until this
-notice is removed, we do not suggest using this code for anything other than experimental
-purposes.
+This project is still a work in progress, and is being actively developed. We now consider the project
+to be in beta status and as such encourage the use of this project for non-critical workloads and would be
+very happy to get bug reports for any discovered issues.
 
 Usage guide can be found in the [docs](https://apexnorthwest.github.io/image-sync-operator)
 
+Note for migrating from versions < 0.3 if you're using `extraSkopeoArguments`:  
+`spec.extraSkopeoArguments` now only accepts whitespace-separated options such as
+`--format=oci` and bare boolean flags such as `--remove-signatures`. Values may
+contain letters, digits, `.`, `_`, `:`, `/`, `@`, `+`, `%`, `,`, `=`, and `-`.
+Shell quoting and expansions are not supported. Existing options written as
+`--flag value` must be changed to `--flag=value`. Skopeo validates whether a
+given option is supported and whether it requires a value.
+
+Additional security note:  
+Creating an ImageSync can cause the operator to mount (and thus potentially exfiltrate) registry Secrets from the watched Namespace so it's important to restrict who can create ImageSyncs even with these new protections. The rule of thumb is not to let anyone create an ImageSync in a Namespace where you'd not want them to be able to view Secrets.
+
 ## Building
 Info on how to build the code yourself can be found in the [Contributor Guide](CONTRIBUTING.md)
+
+With that said, simply checking out the code and building from the Dockerfile with your preferred
+build tool generally works as you'd expect it to. The Dockerfile build supports x86_64 and aarch64 Linux platforms.
 
 ## Bug Reports and Feature Requests
 We welcome all feedback and bug reports. All such reports and requests should be created in the Issues on this repository. At all times you should follow the [code of conduct](CODE_OF_CONDUCT.md).
@@ -40,40 +54,25 @@ productive, and enjoyable experience for all involved.
 
 ## Release Security
 
-Github released helm chart archives are signed with pgp, key 7C3165A81E6E0F5452473731536EB5AC1BB52D60, which is published on the ubuntu key server and in this repo as `releases.asc`.
-
-Container images are signed with cosign's public key which is in `cosign.pub` in this repo.
-
-If you want to verify the chart and image:
+Charts in the [Pages chart repository](https://apexnorthwest.github.io/image-sync-operator/charts/)
+have detached PGP signatures. OCI charts and container images are signed with
+Cosign. The public keys are in `releases.asc` and `cosign.pub` in this repo.
+After a release is published, verify it with:
 
 ```sh
-docker pull ghcr.io/apexnorthwest/image-sync-operator:0.2.1
 curl -LO https://raw.githubusercontent.com/apexnorthwest/image-sync-operator/refs/heads/main/cosign.pub
-cosign verify --key cosign.pub ghcr.io/apexnorthwest/image-sync-operator:0.2.1
+cosign verify --key cosign.pub ghcr.io/apexnorthwest/image-sync-operator:0.3.0
+cosign verify --key cosign.pub ghcr.io/apexnorthwest/charts/image-sync-operator:0.3.0
 
-gpg --receive-keys 7C3165A81E6E0F5452473731536EB5AC1BB52D60
-curl -LO https://github.com/apexnorthwest/image-sync-operator/releases/download/v0.2.1/image-sync-operator-0.2.1.tgz
-curl -LO https://github.com/apexnorthwest/image-sync-operator/releases/download/v0.2.1/image-sync-operator-0.2.1.tgz.sig
-gpg --verify image-sync-operator-0.2.1.tgz.sig
-```
-
-You're looking for these two bits of information:
-```
-Verification for ghcr.io/apexnorthwest/image-sync-operator:dev --
-The following checks were performed on each of these signatures:
-  - The cosign claims were validated
-  - Existence of the claims in the transparency log was verified offline
-  - The signatures were verified against the specified public key
+curl -LO https://raw.githubusercontent.com/apexnorthwest/image-sync-operator/refs/heads/main/releases.asc
+gpg --import releases.asc
+curl -LO https://apexnorthwest.github.io/image-sync-operator/charts/image-sync-operator-0.3.0.tgz
+curl -LO https://apexnorthwest.github.io/image-sync-operator/charts/image-sync-operator-0.3.0.tgz.sig
+gpg --verify image-sync-operator-0.3.0.tgz.sig image-sync-operator-0.3.0.tgz
 ```
 
-```
-gpg: assuming signed data in 'image-sync-operator-0.2.1.tgz'
-gpg: Signature made Fri 27 Nov 2026 08:31:51 PM MST
-gpg:                using RSA key 7C3165A81E6E0F5452473731536EB5AC1BB52D60
-gpg: Good signature from "Apex Northwest Releases (Release signing key) <admin@apexnorthwest.com>" [unknown]
-```
-
-GPG will complain the key isn't cross-trusted but that's normal in this case.
+The PGP fingerprint is `7C3165A81E6E0F5452473731536EB5AC1BB52D60`.
+GPG may warn that the key is not cross-trusted. As long as the key fingerprint matches you can safely ignore that warning.
 
 ## License
 Copyright 2026 Apex Northwest

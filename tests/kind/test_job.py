@@ -17,9 +17,9 @@ def test_one_shot_copies_image_and_marks_ready(cluster: KindCluster, namespace: 
     assert job["spec"]["backoffLimit"] == 4
     assert job["spec"]["ttlSecondsAfterFinished"] == 3600
     container = job["spec"]["template"]["spec"]["containers"][0]
-    assert "skopeo copy" in container["command"][2]
-    assert TLS_ARGS in container["command"][2]
-    assert destination in container["command"][2]
+    assert 'exec skopeo copy "$@"' in container["command"][2]
+    assert all(flag in container["command"] for flag in TLS_ARGS.split())
+    assert f"docker://{destination}" in container["command"]
     cluster.kubectl("wait", "--for=condition=complete", "job/imagesync-sync", "-n", namespace, "--timeout=300s")
     status = cluster.ready("sync", namespace)["status"]
     assert status["accepted"] is True
@@ -33,7 +33,7 @@ def test_one_shot_copies_image_and_marks_ready(cluster: KindCluster, namespace: 
     [
         ({"allArchitectures": True}, "--all"),
         ({"preserveDigests": True}, "--preserve-digests"),
-        ({"extraSkopeoArguments": TLS_ARGS + " --format oci"}, "--format oci"),
+        ({"extraSkopeoArguments": TLS_ARGS + " --format=oci"}, "--format=oci"),
     ],
 )
 def test_job_renders_skopeo_options(
@@ -41,7 +41,7 @@ def test_job_renders_skopeo_options(
 ) -> None:
     cluster.create(imagesync("sync", destination, **spec), namespace)
     job = cluster.get_wait("job", "imagesync-sync", namespace)
-    assert flag in job["spec"]["template"]["spec"]["containers"][0]["command"][2]
+    assert flag in job["spec"]["template"]["spec"]["containers"][0]["command"]
     assert cluster.ready("sync", namespace)["status"]["ready"]
 
 
@@ -49,5 +49,5 @@ def test_long_resource_name_is_truncated(cluster: KindCluster, namespace: str, d
     name = "a" * 60
     cluster.create(imagesync(name, destination), namespace)
     job = cluster.get_wait("job", "imagesync-" + name[:50], namespace)
-    assert job["metadata"]["labels"]["imagesync.apexnw.dev/imagesync"] == name[:50]
+    assert job["metadata"]["labels"]["imagesyncop.dev/imagesync"] == name[:50]
     assert cluster.ready(name, namespace)["status"]["ready"]

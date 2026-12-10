@@ -1,0 +1,95 @@
+---
+{{- if .Values.install_crds }}
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: imagesyncs.imagesyncop.dev
+spec:
+  group: imagesyncop.dev
+  names:
+    kind: ImageSync
+    plural: imagesyncs
+    singular: imagesync
+  scope: Namespaced
+  versions:
+    - name: v1beta1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required:
+            - spec
+          properties:
+            spec:
+              type: object
+              required:
+                - source
+                - destination
+              properties:
+                source:
+                  type: object
+                  required:
+                    - image
+                  properties:
+                    image:
+                      type: string
+                      description: "Source image reference (e.g., 'registry.com/repo:tag' or 'registry.com/repo@digest)"
+                    registryLoginSecret:
+                      type: string
+                      description: "Name of the Kubernetes Secret containing registry credentials (in same namespace)"
+                      pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                destination:
+                  type: object
+                  required:
+                    - image
+                  properties:
+                    image:
+                      type: string
+                      description: "Destination image reference (e.g., 'registry.com/repo:tag')"
+                    registryLoginSecret:
+                      type: string
+                      description: "Name of the Kubernetes Secret containing registry credentials (in same namespace)"
+                      pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                cronSchedule:
+                  type: string
+                  description: "Cron schedule for periodic syncs (default is unset, meaning only sync once)"
+                allArchitectures:
+                  type: boolean
+                  description: "If true, sync all architectures of the image manifest list. If false, only sync the architecture the operator is running on."
+                  default: false
+                preserveDigests:
+                  type: boolean
+                  description: "If true, preserve the digests of the images when syncing. If false, the operator may re-push images with new digests. Notably, this option will cause jobs to fail on multi-arch images when allArchitectures is false, as image tags are a hash of all sub-manifests and will not match the source image tag."
+                  default: false
+                extraSkopeoArguments:
+                  type: string
+                  description: "Extra Skopeo options separated by whitespace, using --flag=value or bare boolean flags. Shell quoting and special characters are not supported."
+            status:
+              type: object
+              required:
+                - accepted
+                - ready
+                - lastAppliedConfig
+                - message
+              properties:
+                accepted:
+                  type: boolean
+                  description: "Whether the ImageSync has been accepted by the operator."
+                ready:
+                  type: boolean
+                  description: "Whether the ImageSync is ready (i.e., the image has been successfully synced, not necessarily during the most recent attempt)."
+                lastCompletionTime:
+                  type: string
+                  format: date-time
+                  description: "The last time the image was successfully synced."
+                lastAppliedConfig:
+                  type: string
+                  description: "The last applied configuration of the image sync."
+                message:
+                  type: string
+                  description: "A message describing the current status of the ImageSync."
+{{- end }}
+                  

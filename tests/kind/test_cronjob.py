@@ -33,7 +33,7 @@ def test_cronjob_runs_after_first_success(cluster: KindCluster, namespace: str, 
         "ImageSync mirrors scheduled completion",
         timeout=120,
     )
-    scheduled_jobs = cluster.list_resources("jobs", namespace, "imagesync.apexnw.dev/imagesync-cron=sync")
+    scheduled_jobs = cluster.list_resources("jobs", namespace, "imagesyncop.dev/imagesync-cron=sync")
     assert scheduled_jobs
     assert all(
         any(owner["uid"] == cron["metadata"]["uid"] for owner in job["metadata"]["ownerReferences"]) for job in scheduled_jobs
@@ -42,7 +42,7 @@ def test_cronjob_runs_after_first_success(cluster: KindCluster, namespace: str, 
     wait_for(
         lambda: (
             cluster.get("cronjob", "imagesync-sync", namespace) is None
-            and not cluster.list_resources("jobs", namespace, "imagesync.apexnw.dev/imagesync-cron=sync")
+            and not cluster.list_resources("jobs", namespace, "imagesyncop.dev/imagesync-cron=sync")
         ),
         "CronJob and scheduled Jobs to be garbage collected",
         timeout=180,

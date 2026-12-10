@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
+from aiohttp import web
 
 from conftest import StartOperator
 from fakek8s import ApiClient, FakeCluster, timestamp
@@ -128,6 +130,127 @@ async def test_operator_acquires_the_lease(cluster: FakeCluster, operator: Opera
     lease = cluster.stored("leases", NAMESPACE, "image-sync-operator")
     assert lease is not None
     assert lease["spec"]["holderIdentity"]
+
+
+async def test_operator_continues_after_lease_renewal(
+    cluster: FakeCluster, api: ApiClient, operator: OperatorProcess
+) -> None:
+    await wait_for(lambda: "Operator has become the leader" in operator.log, desc="leadership", operator=operator)
+    lease = cluster.stored("leases", NAMESPACE, "image-sync-operator")
+    assert lease is not None
+    renewed = lease["spec"]["renewTime"]
+    for _ in range(2):
+        lease = await wait_for(
+            lambda: (current := cluster.stored("leases", NAMESPACE, "image-sync-operator"))
+            and current["spec"]["renewTime"] != renewed
+            and current,
+            timeout=20,
+            desc="lease renewal",
+            operator=operator,
+        )
+        renewed = lease["spec"]["renewTime"]
+    assert operator.running
+    await api.create("imagesyncs", NAMESPACE, imagesync("after-renewal"))
+    await wait_for(lambda: job_of(cluster, "after-renewal"), desc="job after renewal", operator=operator)
+
+
+@pytest.mark.parametrize("cluster_scope", [False, True], ids=["multi-namespace", "cluster"])
+async def test_operator_exits_when_leadership_is_lost(
+    cluster: FakeCluster, api: ApiClient, start_operator: StartOperator, cluster_scope: bool
+) -> None:
+    operator = await start_operator(default_config(cluster_scope=cluster_scope, watched_namespaces=[NAMESPACE, "team-a"]))
+    for namespace in (NAMESPACE, "team-a"):
+        await api.create("imagesyncs", namespace, imagesync("before-loss", namespace=namespace))
+        await wait_for(
+            lambda ns=namespace: job_of(cluster, "before-loss", ns), desc=f"job in {namespace}", operator=operator
+        )
+
+    code, body = await api.patch(
+        "leases",
+        NAMESPACE,
+        "image-sync-operator",
+        {"spec": {"holderIdentity": "new-leader", "renewTime": timestamp(), "leaseDurationSeconds": 3600}},
+    )
+    assert code == 200, body
+    assert await _exits(operator, timeout=30) != 0
+    assert "Operator lost leadership" in operator.log
+
+    for namespace in (NAMESPACE, "team-a"):
+        await api.create("imagesyncs", namespace, imagesync("after-loss", namespace=namespace))
+        assert job_of(cluster, "after-loss", namespace) is None
+    lease = cluster.stored("leases", NAMESPACE, "image-sync-operator")
+    assert lease is not None
+    assert lease["spec"]["holderIdentity"] == "new-leader"
+
+
+async def test_operator_exits_when_lease_renewal_fails(
+    cluster: FakeCluster, api: ApiClient, operator: OperatorProcess
+) -> None:
+    await api.create("imagesyncs", NAMESPACE, imagesync("before-failure"))
+    await wait_for(lambda: job_of(cluster, "before-failure"), desc="job before lease failure", operator=operator)
+    fault = cluster.inject_fault("leases", "update", 503)
+    assert await _exits(operator, timeout=30) != 0
+    assert fault.hits > 0
+    assert "Unable to maintain leadership" in operator.log
+    await api.create("imagesyncs", NAMESPACE, imagesync("after-failure"))
+    assert job_of(cluster, "after-failure") is None
+
+
+async def test_operator_exits_when_lease_renewal_stalls(
+    cluster: FakeCluster, api: ApiClient, operator: OperatorProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await api.create("imagesyncs", NAMESPACE, imagesync("before-stall"))
+    await wait_for(lambda: job_of(cluster, "before-stall"), desc="job before lease stall", operator=operator)
+    original_handler = FakeCluster.__call__
+    blocked = asyncio.Event()
+    release = asyncio.Event()
+
+    async def stall(fake: FakeCluster, request: web.BaseRequest) -> web.StreamResponse:
+        if request.method == "PATCH" and request.path.endswith("/leases/image-sync-operator"):
+            blocked.set()
+            await release.wait()
+        return await original_handler(fake, request)
+
+    monkeypatch.setattr(FakeCluster, "__call__", stall)
+    try:
+        await asyncio.wait_for(blocked.wait(), timeout=20)
+        assert await _exits(operator, timeout=10) != 0
+        assert "Unable to maintain leadership" in operator.log
+    finally:
+        release.set()
+
+
+async def test_operator_exits_when_lease_renewal_conflicts_persist(
+    cluster: FakeCluster, api: ApiClient, operator: OperatorProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await api.create("imagesyncs", NAMESPACE, imagesync("before-conflict"))
+    await wait_for(lambda: job_of(cluster, "before-conflict"), desc="job before lease conflicts", operator=operator)
+    original_handler = FakeCluster.__call__
+    conflicts = 0
+
+    async def conflict(fake: FakeCluster, request: web.BaseRequest) -> web.StreamResponse:
+        nonlocal conflicts
+        if request.method == "PATCH" and request.path.endswith("/leases/image-sync-operator"):
+            conflicts += 1
+            return web.json_response(
+                {
+                    "apiVersion": "v1",
+                    "kind": "Status",
+                    "status": "Failure",
+                    "reason": "Conflict",
+                    "message": "injected conflict",
+                    "code": 409,
+                },
+                status=409,
+            )
+        return await original_handler(fake, request)
+
+    monkeypatch.setattr(FakeCluster, "__call__", conflict)
+    assert await _exits(operator, timeout=25) != 0
+    assert conflicts > 0
+    assert "Lease renewal is overdue" in operator.log
+    await api.create("imagesyncs", NAMESPACE, imagesync("after-conflict"))
+    assert job_of(cluster, "after-conflict") is None
 
 
 async def test_operator_does_not_work_while_another_leader_holds_the_lease(

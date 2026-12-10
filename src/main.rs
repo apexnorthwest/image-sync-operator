@@ -73,7 +73,7 @@
 //! The following is an example of an ImageSync:
 //! ```yaml
 //! ---
-//! apiVersion: imagesync.apexnw.dev/v1alpha1
+//! apiVersion: imagesyncop.dev/v1alpha1
 //! kind: ImageSync
 //! metadata:
 //!   name: alpine-latest
@@ -98,8 +98,8 @@
 //!   # Optional: If true, the destination image will be tagged with the digest of the source image. If false, the destination image will be tagged with the tag of the source image. Defaults to false. This is the same as passing --preserve-digests to skopeo
 //!   # Notably, if this is set to true, and allArchitectures is set to false, multi-arch images will fail to copy and the sync will fail.
 //!   preserveDigests: true
-//!   # Optional: If you want to pass extra arguments to skopeo, you can do so here. This is a string that will be split on whitespace and passed to skopeo as-is. For example, if you want to pass --insecure-policy to skopeo, you would set this to "--insecure-policy".
-//!   # Note that this is not a list of arguments, but a single string that will be split on whitespace. If it needs to have spaces in an argument (which it shouldn't), you will need to use single quotes inside the string.
+//!   # Optional: Extra Skopeo options, separated by whitespace. Use --flag=value for options
+//!   # with values and --flag for boolean options. Shell quoting and expansions are not supported.
 //!   extraSkopeoArguments: ""
 //! ```
 //!
@@ -118,6 +118,7 @@ mod error;
 mod imagesync;
 mod jobs;
 mod reconciler;
+mod skopeo;
 
 use crate::config::Config;
 use crate::config::read_config_file;
@@ -126,6 +127,7 @@ use crate::error::Result;
 use crate::imagesync::ImageSync;
 
 use futures::StreamExt;
+use k8s_openapi::api::coordination::v1::Lease;
 // import jiff via openapi since that's why we use it at all
 use k8s_openapi::jiff::Timestamp;
 use kube::{
@@ -144,17 +146,39 @@ pub static CONFIG: Lazy<Config> =
 /// Entrypoint for the operator. This main function sets up the leader election, watches for ImageSync CRD changes,
 /// and calls the reconciler when a change is detected. It uses tokio as the async runtime and is not meant to be called directly.
 #[tokio::main]
-async fn main() -> Result<(), kube::Error> {
+async fn main() -> Result<()> {
     // Use unwrap during initialization of the operator because all of these errors are fatal anyways.
     // At some point we should handle them if for no other reason than to print better error messages.
-    aws_lc_rs::default_provider().install_default().unwrap();
+    let provider = aws_lc_rs::default_provider();
+    let mut identity_bytes = [0u8; 16];
+    provider
+        .secure_random
+        .fill(&mut identity_bytes)
+        .map_err(|err| OpError::from(format!("Failed to generate lease identity: {err:?}")))?;
+    let identity: String = identity_bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    provider.install_default().unwrap();
 
     let client = Client::try_default().await?;
     let namespace = client.default_namespace();
 
-    let manager_client = Client::try_default().await?;
+    let mut manager_config = kube::Config::infer()
+        .await
+        .map_err(|err| OpError::from(format!("Failed to configure leader election: {err}")))?;
+    manager_config.connect_timeout = Some(Duration::from_secs(5));
+    manager_config.read_timeout = Some(Duration::from_secs(5));
+    manager_config.write_timeout = Some(Duration::from_secs(5));
+    manager_config.default_retry = false;
+    let manager_client = Client::try_from(manager_config)?;
+    let leases: Api<Lease> = Api::namespaced(manager_client.clone(), namespace);
     let manager = LeaseManagerBuilder::new(manager_client, "image-sync-operator")
         .with_namespace(namespace)
+        .with_identity(&identity)
+        .with_duration(30)
+        // Renew early enough to stop before the 30-second lease expires if a request times out.
+        .with_grace(20)
         .build()
         .await
         .unwrap();
@@ -168,7 +192,11 @@ async fn main() -> Result<(), kube::Error> {
         println!("Operator is running in namespace-scoped mode");
         imagesyncs = Vec::<Api<ImageSync>>::new();
         let namespaces = if !CONFIG.watched_namespaces.contains(&namespace.to_string()) {
-            vec![namespace.to_string()]
+            {
+                let mut v = vec![namespace.to_string()];
+                v.append(&mut CONFIG.watched_namespaces.clone());
+                v
+            }
         } else {
             CONFIG.watched_namespaces.clone()
         };
@@ -183,77 +211,117 @@ async fn main() -> Result<(), kube::Error> {
         *CONFIG
     );
 
-    // Start manager in watching mode and get back status channel and task handler.
-    let (mut channel, task) = manager.watch().await;
-
-    // Watch on the channel for lock state changes.
-    tokio::select! {
-        _ = channel.changed() => {
-            let lock_state = *channel.borrow_and_update();
-
-            if lock_state {
-                // Do something useful as a leader
-                println!("Operator has become the leader");
-                if CONFIG.cluster_scope {
-                    println!("Starting controller for cluster-scoped ImageSyncs");
-                    Controller::new(imagesyncs[0].clone(), Default::default())
-                        .run(reconcile, error_policy, Arc::new(()))
-                        .for_each(|item| async {
-                            // We expect the loop to never exist, as the controller should run indefinitely
-                            // There are some errors that we expect to be able to safely ignore, some indicate
-                            // issues talking to the apiserver and on those or any unknown errors we want to panic out the process.
-                            match item {
-                                Ok(_) => {}
-                                Err(kube::runtime::controller::Error::ObjectNotFound(_)) => {}
-                                Err(kube::runtime::controller::Error::ReconcilerFailed(..)) => {}
-                                Err(err) => panic!("ImageSync controller infrastructure failed: {err:?}"),
-                            }
-                        })
-                        .await;
-                    // No shutdown path exists in this operator, so stream completion is abnormal
-                    panic!("cluster-scoped ImageSync controller stream terminated");
-                } else {
-                    let controllers = imagesyncs.iter().map(|ns| {
-                        let ns_name = ns.namespace().unwrap().to_string();
-                        println!("Starting controller for namespace: {ns_name}");
-                        let stream = Controller::new(ns.clone(), Default::default())
-                            .run(reconcile, error_policy, Arc::new(()));
-                        async move {
-                            let controller_ns_name = ns_name.clone();
-                            stream
-                                .for_each(move |item| {
-                                    let ns_name = controller_ns_name.clone();
-                                    async move {
-                                        // As mentioned above, we expect some errors but others are fatal.
-                                        match item {
-                                            Ok(_) => {}
-                                            Err(kube::runtime::controller::Error::ObjectNotFound(_)) => {}
-                                            Err(kube::runtime::controller::Error::ReconcilerFailed(..)) => {}
-                                            Err(err) => panic!("ImageSync controller in {ns_name} failed: {err:?}"),
-                                        }
-                                    }
-                                })
-                                .await;
-                            panic!("ImageSync controller watching {ns_name} terminated");
-                        }
-                    });
-                    futures::future::join_all(controllers).await;
+    let acquire_leadership = async {
+        loop {
+            match manager.changed().await {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(err) => {
+                    eprintln!("Failed to acquire leadership: {err}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             }
         }
+    };
+    tokio::select! {
+        _ = acquire_leadership => {}
         _ = tokio::time::sleep(Duration::from_secs(60)) => {
             println!("Unable to get lock during 60s");
+            println!("Operator is shutting down");
+            if let Err(err) = manager.release().await {
+                eprintln!("Failed to release lease during shutdown: {err}");
+            }
+            return Ok(());
         }
     }
-    println!("Operator is shutting down");
+    println!("Operator has become the leader");
 
-    // Explicitly close the control channel
-    drop(channel);
+    tokio::select! {
+        biased;
+        result = manager.changed() => {
+            let message = match result {
+                Ok(false) => "Operator lost leadership".to_string(),
+                Ok(true) => "Unexpected leadership state change".to_string(),
+                Err(err) => format!("Unable to maintain leadership: {err}"),
+            };
+            eprintln!("{message}; shutting down");
+            Err(OpError::from(message))
+        }
+        result = monitor_lease(&leases, &identity) => {
+            let err = result.expect_err("lease monitor unexpectedly terminated");
+            eprintln!("Unable to maintain leadership: {err}; shutting down");
+            Err(err)
+        }
+        _ = async {
+            if CONFIG.cluster_scope {
+                println!("Starting controller for cluster-scoped ImageSyncs");
+                Controller::new(imagesyncs[0].clone(), Default::default())
+                    .run(reconcile, error_policy, Arc::new(()))
+                    .for_each(|item| async {
+                        match item {
+                            Ok(_) => {}
+                            Err(kube::runtime::controller::Error::ObjectNotFound(_)) => {}
+                            Err(kube::runtime::controller::Error::ReconcilerFailed(..)) => {}
+                            Err(err) => panic!("ImageSync controller infrastructure failed: {err:?}"),
+                        }
+                    })
+                    .await;
+                panic!("cluster-scoped ImageSync controller stream terminated");
+            } else {
+                let controllers = imagesyncs.iter().map(|ns| {
+                    let ns_name = ns.namespace().unwrap().to_string();
+                    println!("Starting controller for namespace: {ns_name}");
+                    let stream = Controller::new(ns.clone(), Default::default())
+                        .run(reconcile, error_policy, Arc::new(()));
+                    async move {
+                        let controller_ns_name = ns_name.clone();
+                        stream
+                            .for_each(move |item| {
+                                let ns_name = controller_ns_name.clone();
+                                async move {
+                                    match item {
+                                        Ok(_) => {}
+                                        Err(kube::runtime::controller::Error::ObjectNotFound(_)) => {}
+                                        Err(kube::runtime::controller::Error::ReconcilerFailed(..)) => {}
+                                        Err(err) => panic!("ImageSync controller in {ns_name} failed: {err:?}"),
+                                    }
+                                }
+                            })
+                            .await;
+                        panic!("ImageSync controller watching {ns_name} terminated");
+                    }
+                });
+                futures::future::join_all(controllers).await;
+            }
+        } => unreachable!("ImageSync controllers unexpectedly terminated"),
+    }
+}
 
-    // Wait for the finish of the manager and get it back
-    let _manager = tokio::join!(task).0.unwrap();
-
-    Ok(())
+async fn monitor_lease(leases: &Api<Lease>, identity: &str) -> Result<()> {
+    let mut interval = tokio::time::interval(Duration::from_secs(3));
+    loop {
+        interval.tick().await;
+        let lease = tokio::time::timeout(Duration::from_secs(5), leases.get("image-sync-operator"))
+            .await
+            .map_err(|err| OpError::from(format!("Lease check timed out: {err}")))??;
+        let spec = lease
+            .spec
+            .ok_or_else(|| OpError::from("Lease has no spec".to_string()))?;
+        if spec.holder_identity.as_deref() != Some(identity) {
+            return Err(OpError::from("Operator lost leadership".to_string()));
+        }
+        let renewed = spec
+            .renew_time
+            .ok_or_else(|| OpError::from("Lease has no renewal time".to_string()))?;
+        let duration = spec
+            .lease_duration_seconds
+            .ok_or_else(|| OpError::from("Lease has no duration".to_string()))?;
+        let age = renewed.0.duration_until(Timestamp::now()).as_secs();
+        // The manager can retry conflicts indefinitely, so enforce a renewal deadline separately.
+        if duration <= 0 || age >= i64::from(duration) || age >= 15 {
+            return Err(OpError::from("Lease renewal is overdue".to_string()));
+        }
+    }
 }
 
 /// This reconcile funtion is the main logical driver of the operator. It is called whenever an event is generated related to an ImageSync CRD.
@@ -319,7 +387,7 @@ async fn reconcile(obj: Arc<ImageSync>, _ctx: Arc<()>) -> Result<Action> {
             name, namespace
         );
         // Spec has changed, reset status and delete any job or cronjob that might exist
-        reconciler::reset_to_not_accepted(&obj, &client).await?;
+        reconciler::reset_to_not_accepted(&obj, &client, false).await?;
         // Run acceptance checks on the new spec and update status accordingly
         if reconciler::acceptance_checks(&obj, &client).await? {
             // Immediate requeue to process the new spec
@@ -336,6 +404,11 @@ async fn reconcile(obj: Arc<ImageSync>, _ctx: Arc<()>) -> Result<Action> {
             "ImageSync {name} has no status after configuration validation"
         ))
     })?;
+    if status.accepted && !skopeo::valid_command_inputs(&obj.spec) {
+        reconciler::reset_to_not_accepted(&obj, &client, true).await?;
+        reconciler::acceptance_checks(&obj, &client).await?;
+        return Ok(Action::requeue(Duration::from_secs(30)));
+    }
     if !status.accepted {
         // Run acceptance checks
         if reconciler::acceptance_checks(&obj, &client).await? {

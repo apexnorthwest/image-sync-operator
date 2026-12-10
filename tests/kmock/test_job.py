@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import pathlib
+import shlex
+import subprocess
 from typing import Any
 
 import pytest
@@ -31,19 +35,19 @@ async def _job(cluster: FakeCluster, operator: OperatorProcess, name: str = "alp
     return await wait_for(lambda: job_of(cluster, name), desc=f"job for {name}", operator=operator)
 
 
-def _script(job: dict[str, Any]) -> str:
-    return job["spec"]["template"]["spec"]["containers"][0]["command"][2]
+def _command(job: dict[str, Any]) -> list[str]:
+    return job["spec"]["template"]["spec"]["containers"][0]["command"]
 
 
 async def test_job_object_is_rendered_from_spec(cluster: FakeCluster, api: ApiClient, operator: OperatorProcess) -> None:
     await api.create("imagesyncs", NAMESPACE, imagesync())
     job = await _job(cluster, operator)
     assert job["metadata"]["name"] == "imagesync-alpine"
-    assert job["metadata"]["labels"] == {"imagesync.apexnw.dev/imagesync": "alpine"}
+    assert job["metadata"]["labels"] == {"imagesyncop.dev/imagesync": "alpine"}
     spec = job["spec"]
     assert spec["backoffLimit"] == 4
     assert spec["ttlSecondsAfterFinished"] == 3600
-    assert spec["template"]["metadata"]["labels"] == {"imagesync.apexnw.dev/imagesync": "alpine"}
+    assert spec["template"]["metadata"]["labels"] == {"imagesyncop.dev/imagesync": "alpine"}
     pod = spec["template"]["spec"]
     assert pod["restartPolicy"] == "Never"
     (container,) = pod["containers"]
@@ -51,11 +55,11 @@ async def test_job_object_is_rendered_from_spec(cluster: FakeCluster, api: ApiCl
     assert container["image"] == "quay.io/skopeo/stable:test"
     assert container["imagePullPolicy"] == "IfNotPresent"
     assert container["command"][:2] == ["/bin/bash", "-c"]
-    script = _script(job)
-    assert "skopeo copy" in script
-    assert "docker://registry.example.com/library/alpine:3.20 docker://mirror.example.com/library/alpine:3.20" in script
+    command = _command(job)
+    assert 'exec skopeo copy "$@"' in command[2]
+    assert command[-2:] == ["docker://registry.example.com/library/alpine:3.20", "docker://mirror.example.com/library/alpine:3.20"]
     for flag in ("--all", "--preserve-digests", "--src-authfile", "--dest-authfile", "--debug"):
-        assert flag not in script
+        assert flag not in command
     assert {m["mountPath"] for m in container["volumeMounts"]} == {"/creds/src", "/creds/dest"}
 
 
@@ -73,7 +77,7 @@ async def test_job_is_created_only_once(cluster: FakeCluster, api: ApiClient, op
         ({"preserveDigests": True}, ["--preserve-digests"], ["--all"]),
         ({"allArchitectures": True, "preserveDigests": True}, ["--all", "--preserve-digests"], []),
         ({"allArchitectures": False, "preserveDigests": False}, [], ["--all", "--preserve-digests"]),
-        ({"extraSkopeoArguments": "--dest-compress-format zstd --format oci"}, ["--dest-compress-format zstd --format oci"], []),
+        ({"extraSkopeoArguments": "--dest-compress-format=zstd --format=oci --remove-signatures"}, ["--dest-compress-format=zstd", "--format=oci", "--remove-signatures"], []),
     ],
     ids=["all-arch", "preserve-digests", "both", "explicit-false", "extra-args"],
 )
@@ -86,11 +90,11 @@ async def test_skopeo_flags(
     absent: list[str],
 ) -> None:
     await api.create("imagesyncs", NAMESPACE, imagesync(**spec))
-    script = _script(await _job(cluster, operator))
+    command = _command(await _job(cluster, operator))
     for flag in present:
-        assert flag in script
+        assert flag in command
     for flag in absent:
-        assert flag not in script
+        assert flag not in command
 
 
 async def test_credentials_are_mounted_and_passed_to_skopeo(
@@ -100,9 +104,9 @@ async def test_credentials_are_mounted_and_passed_to_skopeo(
     await api.create("secrets", NAMESPACE, secret("dst-creds"))
     await api.create("imagesyncs", NAMESPACE, imagesync(source_secret="src-creds", dest_secret="dst-creds"))
     job = await _job(cluster, operator)
-    script = _script(job)
-    assert "--src-authfile /creds/src/.dockerconfigjson" in script
-    assert "--dest-authfile /creds/dest/.dockerconfigjson" in script
+    command = _command(job)
+    assert command[command.index("--src-authfile") + 1] == "/creds/src/.dockerconfigjson"
+    assert command[command.index("--dest-authfile") + 1] == "/creds/dest/.dockerconfigjson"
     volumes = {v["name"]: v for v in job["spec"]["template"]["spec"]["volumes"]}
     assert volumes["creds-src"]["secret"]["secretName"] == "src-creds"
     assert volumes["creds-dest"]["secret"]["secretName"] == "dst-creds"
@@ -115,9 +119,9 @@ async def test_only_the_configured_credential_is_used(
     await api.create("secrets", NAMESPACE, secret("creds"))
     kwargs = {"source_secret" if which == "source" else "dest_secret": "creds"}
     await api.create("imagesyncs", NAMESPACE, imagesync(**kwargs))
-    script = _script(await _job(cluster, operator))
-    assert ("--src-authfile" in script) is (which == "source")
-    assert ("--dest-authfile" in script) is (which == "destination")
+    command = _command(await _job(cluster, operator))
+    assert ("--src-authfile" in command) is (which == "source")
+    assert ("--dest-authfile" in command) is (which == "destination")
 
 
 async def test_global_skopeo_config_is_applied(cluster: FakeCluster, api: ApiClient, start_operator: StartOperator) -> None:
@@ -133,13 +137,40 @@ async def test_global_skopeo_config_is_applied(cluster: FakeCluster, api: ApiCli
     container = job["spec"]["template"]["spec"]["containers"][0]
     assert container["image"] == "registry.internal/skopeo:9"
     assert container["imagePullPolicy"] == "Always"
-    assert "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----" in _script(job)
+    assert "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----" in _command(job)
+
+
+async def test_ca_bundle_is_not_executed_by_shell(
+    cluster: FakeCluster, api: ApiClient, start_operator: StartOperator, tmp_path: pathlib.Path
+) -> None:
+    marker = tmp_path / "executed"
+    bundle = f"certificate\nEOF\n$(touch {marker})"
+    config = default_config()
+    config["skopeo"]["ca_trust_bundle"] = bundle
+    operator = await start_operator(config)
+    await api.create("imagesyncs", NAMESPACE, imagesync(extraSkopeoArguments="--format=oci"))
+    command = _command(await _job(cluster, operator)).copy()
+    ca_file = tmp_path / "ca-bundle"
+    command[2] = command[2].replace("/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", shlex.quote(str(ca_file)))
+    skopeo = tmp_path / "skopeo"
+    skopeo.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$SKOPEO_ARGS"\n')
+    skopeo.chmod(0o755)
+    args_file = tmp_path / "args"
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "SKOPEO_ARGS": str(args_file)}
+    subprocess.run(command, env=env, check=True, timeout=5)
+    assert ca_file.read_text() == bundle + "\n"
+    assert not marker.exists()
+    assert args_file.read_text().splitlines()[-3:] == [
+        "--format=oci",
+        "docker://registry.example.com/library/alpine:3.20",
+        "docker://mirror.example.com/library/alpine:3.20",
+    ]
 
 
 async def test_debug_env_enables_skopeo_debug(cluster: FakeCluster, api: ApiClient, start_operator: StartOperator) -> None:
     operator = await start_operator(env={"DEBUG": "1"})
     await api.create("imagesyncs", NAMESPACE, imagesync())
-    assert "--debug" in _script(await _job(cluster, operator))
+    assert "--debug" in _command(await _job(cluster, operator))
 
 
 async def test_long_names_are_truncated_for_job_and_label(
@@ -149,7 +180,7 @@ async def test_long_names_are_truncated_for_job_and_label(
     await api.create("imagesyncs", NAMESPACE, imagesync(name=name))
     job = await _job(cluster, operator, name)
     assert job["metadata"]["name"] == job_name(name) == f"imagesync-{name[:50]}"
-    assert job["metadata"]["labels"]["imagesync.apexnw.dev/imagesync"] == name[:50]
+    assert job["metadata"]["labels"]["imagesyncop.dev/imagesync"] == name[:50]
 
 
 async def test_running_job_keeps_sync_not_ready(cluster: FakeCluster, api: ApiClient, operator: OperatorProcess) -> None:
@@ -209,8 +240,8 @@ async def test_independent_syncs_get_independent_jobs(cluster: FakeCluster, api:
     await api.create("imagesyncs", NAMESPACE, imagesync("two", source="registry.example.com/team/two:2"))
     job_one = await _job(cluster, operator, "one")
     job_two = await _job(cluster, operator, "two")
-    assert "team/one:1" in _script(job_one)
-    assert "team/two:2" in _script(job_two)
+    assert "docker://registry.example.com/team/one:1" in _command(job_one)
+    assert "docker://registry.example.com/team/two:2" in _command(job_two)
     await apply_job_status(api, completed_job_status(), "one")
     await wait_for(lambda: status_of(cluster, "one").get("ready"), desc="one ready", operator=operator)
     await stays_true(lambda: status_of(cluster, "two").get("ready") is False, duration=2, desc="two not ready")

@@ -50,7 +50,7 @@ def manifest(kind: str, name: str, **fields: Any) -> dict[str, Any]:
         "Job": "batch/v1",
         "ClusterRole": "rbac.authorization.k8s.io/v1",
         "ClusterRoleBinding": "rbac.authorization.k8s.io/v1",
-        "ImageSync": "imagesync.apexnw.dev/v1alpha1",
+        "ImageSync": "imagesyncop.dev/v1alpha1",
     }
     return {"apiVersion": versions[kind], "kind": kind, "metadata": {"name": name}, **fields}
 
@@ -80,7 +80,7 @@ class KindCluster:
         run(["kind", "create", "cluster", "--name", self.name, "--kubeconfig", str(self.kubeconfig), "--wait", "5m"], timeout=600)
         run(["kind", "load", "docker-image", self.image, "--name", self.name], timeout=300)
         self.kubectl("apply", "-f", str(ROOT / "crds" / "imagesyncs.yaml"))
-        self.kubectl("wait", "--for=condition=Established", "crd/imagesyncs.imagesync.apexnw.dev", "--timeout=120s")
+        self.kubectl("wait", "--for=condition=Established", "crd/imagesyncs.imagesyncop.dev", "--timeout=120s")
         self._install_operator()
         self._install_registry()
 
@@ -140,8 +140,8 @@ class KindCluster:
         self.apply(manifest("Namespace", "kind-operator"))
         self.apply(manifest("ServiceAccount", "operator"), "kind-operator")
         rules = [
-            {"apiGroups": ["imagesync.apexnw.dev"], "resources": ["imagesyncs"], "verbs": ["get", "list", "watch"]},
-            {"apiGroups": ["imagesync.apexnw.dev"], "resources": ["imagesyncs/status"], "verbs": ["get", "update", "patch"]},
+            {"apiGroups": ["imagesyncop.dev"], "resources": ["imagesyncs"], "verbs": ["get", "list", "watch"]},
+            {"apiGroups": ["imagesyncop.dev"], "resources": ["imagesyncs/status"], "verbs": ["get", "update", "patch"]},
             {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get", "list"]},
             {"apiGroups": ["batch"], "resources": ["jobs", "cronjobs"], "verbs": ["get", "list", "watch", "create", "delete"]},
             {

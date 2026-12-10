@@ -2,16 +2,16 @@
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: imagesyncs.imagesync.apexnw.dev
+  name: imagesyncs.imagesyncop.dev
 spec:
-  group: imagesync.apexnw.dev
+  group: imagesyncop.dev
   names:
     kind: ImageSync
     plural: imagesyncs
     singular: imagesync
   scope: Namespaced
   versions:
-    - name: v1alpha1
+    - name: v1beta1
       served: true
       storage: true
       subresources:
@@ -65,7 +65,7 @@ spec:
                   default: false
                 extraSkopeoArguments:
                   type: string
-                  description: "Extra arguments to pass to skopeo when syncing images. For example, you can use this to add '--dest-compress-format zstd' or '--format oci'"
+                  description: "Extra Skopeo options separated by whitespace, using --flag=value or bare boolean flags. Shell quoting and special characters are not supported."
             status:
               type: object
               required:

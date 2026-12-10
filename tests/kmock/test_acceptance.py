@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
+from conftest import StartOperator
 from fakek8s import ApiClient, FakeCluster
 from harness import (
     GOOD_DEST,
@@ -104,6 +107,93 @@ async def test_invalid_destination_image_is_not_accepted(
     assert "Destination image URL is invalid" in str(status["message"])
     assert "Source image URL is invalid" not in str(status["message"])
     await _assert_no_workload(cluster)
+
+
+@pytest.mark.parametrize("target", ["source", "destination"])
+@pytest.mark.parametrize("suffix", [";printf", "$(printf)", "`printf`", "|printf", "\n--flag"])
+async def test_image_references_with_shell_syntax_are_rejected(
+    cluster: FakeCluster, api: ApiClient, operator: OperatorProcess, target: str, suffix: str
+) -> None:
+    manifest = imagesync()
+    manifest["spec"][target]["image"] += suffix
+    await api.create("imagesyncs", NAMESPACE, manifest)
+    status = await _rejected(cluster, operator)
+    assert f"{target.capitalize()} image URL is invalid" in str(status["message"])
+    assert job_of(cluster) is None
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        "--format=oci`", "--format=oci!", "--format=oci$", "--format=oci#",
+        "--format=oci(", "--format=oci)", "--format=oci;printf", "--format=oci|printf",
+        "--format=oci&printf", "--format=oci\\", "--format=oci'printf", '--format=oci"printf',
+        "--format=oci>output", "--format=${value}",
+        "--format=oci\n--retry-times=1", "--format oci", "--", "--=oci",
+    ],
+)
+async def test_unsafe_extra_arguments_are_rejected(
+    cluster: FakeCluster, api: ApiClient, operator: OperatorProcess, arguments: str
+) -> None:
+    await api.create("imagesyncs", NAMESPACE, imagesync(extraSkopeoArguments=arguments))
+    status = await _rejected(cluster, operator)
+    assert "Extra Skopeo arguments are invalid" in str(status["message"])
+    assert job_of(cluster) is None
+    assert cronjob_of(cluster) is None
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    ["", "--format=oci --remove-signatures", "--src-tls-verify=false\t--dest-tls-verify=false", "--src-creds=user:pass"],
+)
+async def test_valid_extra_arguments_are_accepted(
+    cluster: FakeCluster, api: ApiClient, operator: OperatorProcess, arguments: str
+) -> None:
+    await api.create("imagesyncs", NAMESPACE, imagesync(extraSkopeoArguments=arguments))
+    await _status(cluster, operator, accepted=True)
+    await wait_for(lambda: job_of(cluster), desc="job with valid options", operator=operator)
+
+
+@pytest.mark.parametrize("ownership", ["owned", "unowned", "different-owner"])
+async def test_previously_accepted_unsafe_spec_is_rejected_and_only_owned_workloads_removed(
+    cluster: FakeCluster, api: ApiClient, start_operator: StartOperator, ownership: str
+) -> None:
+    code, created = await api.create(
+        "imagesyncs", NAMESPACE, imagesync(cronSchedule="*/15 * * * *", extraSkopeoArguments="--format=oci;printf")
+    )
+    assert code == 200, created
+    code, body = await api.patch(
+        "imagesyncs",
+        NAMESPACE,
+        "alpine",
+        {"status": {"accepted": True, "ready": True, "lastAppliedConfig": json.dumps(created["spec"]), "message": "old"}},
+        sub="status",
+    )
+    assert code == 200, body
+    for plural, kind in (("jobs", "Job"), ("cronjobs", "CronJob")):
+        metadata: dict[str, object] = {"name": "imagesync-alpine"}
+        if ownership != "unowned":
+            metadata["ownerReferences"] = [
+                {
+                    "apiVersion": created["apiVersion"],
+                    "kind": created["kind"],
+                    "name": created["metadata"]["name"],
+                    "uid": created["metadata"]["uid"] if ownership == "owned" else "different-uid",
+                    "controller": True,
+                }
+            ]
+        code, body = await api.create(
+            plural, NAMESPACE, {"apiVersion": "batch/v1", "kind": kind, "metadata": metadata}
+        )
+        assert code == 200, body
+    operator = await start_operator()
+    status = await _rejected(cluster, operator)
+    assert status["accepted"] is False
+    assert "Extra Skopeo arguments are invalid" in str(status["message"])
+    assert (job_of(cluster) is None) is (ownership == "owned")
+    assert (cronjob_of(cluster) is None) is (ownership == "owned")
+    if ownership != "owned":
+        assert "its owner does not match" in operator.log
 
 
 @pytest.mark.parametrize("schedule", ["*/15 * * * *", "0 3 * * *", "@hourly", "@daily", "0 3 * * MON"])

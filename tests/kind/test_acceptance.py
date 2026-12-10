@@ -37,6 +37,15 @@ def test_invalid_configuration(
     assert cluster.get("job", "imagesync-sync", namespace) is None
 
 
+@pytest.mark.parametrize("arguments", ["--format=oci;printf", "--format=$(printf)", "--format oci"])
+def test_unsafe_extra_arguments_are_rejected(
+    cluster: KindCluster, namespace: str, destination: str, arguments: str
+) -> None:
+    cluster.create(imagesync("sync", destination, extraSkopeoArguments=arguments), namespace)
+    assert "Extra Skopeo arguments are invalid" in str(rejection(cluster, namespace)["message"])
+    assert cluster.get("job", "imagesync-sync", namespace) is None
+
+
 @pytest.mark.parametrize("target", ["source", "destination"])
 @pytest.mark.parametrize("secret_type", ["missing", "Opaque"])
 def test_invalid_registry_secret(cluster: KindCluster, namespace: str, destination: str, target: str, secret_type: str) -> None:
@@ -107,7 +116,7 @@ def test_valid_registry_secret_is_mounted(cluster: KindCluster, namespace: str, 
     pod = job["spec"]["template"]["spec"]
     flag = "--src-authfile" if target == "source" else "--dest-authfile"
     volume = "creds-src" if target == "source" else "creds-dest"
-    assert flag in pod["containers"][0]["command"][2]
+    assert flag in pod["containers"][0]["command"]
     assert next(item for item in pod["volumes"] if item["name"] == volume)["secret"]["secretName"] == "credentials"
     cluster.ready("sync", namespace)
 

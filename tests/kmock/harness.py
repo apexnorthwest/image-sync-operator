@@ -144,7 +144,7 @@ def imagesync(
             spec["destination"]["registryLoginSecret"] = dest_secret
     spec.update(spec_fields)
     return {
-        "apiVersion": "imagesync.apexnw.dev/v1alpha1",
+        "apiVersion": "imagesyncop.dev/v1alpha1",
         "kind": "ImageSync",
         "metadata": {"name": name, "namespace": namespace},
         "spec": spec,

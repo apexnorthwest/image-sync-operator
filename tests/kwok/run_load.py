@@ -23,7 +23,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 IMAGE = "registry.k8s.io/kwok/cluster:v0.8.0-k8s.v1.36.1"
-API = "/apis/imagesync.apexnw.dev/v1alpha1"
+API = "/apis/imagesyncop.dev/v1alpha1"
 OPERATOR_NAMESPACE = "operator"
 
 
@@ -129,7 +129,7 @@ async def ready(client: APIClient, container: str) -> None:
 
 async def wait_crd(client: APIClient) -> None:
     deadline = time.monotonic() + 60
-    path = "/apis/apiextensions.k8s.io/v1/customresourcedefinitions/imagesyncs.imagesync.apexnw.dev"
+    path = "/apis/apiextensions.k8s.io/v1/customresourcedefinitions/imagesyncs.imagesyncop.dev"
     while True:
         crd = await client.request("GET", path)
         if any(c["type"] == "Established" and c["status"] == "True" for c in crd.get("status", {}).get("conditions") or []):
@@ -159,7 +159,7 @@ def cr_path(namespace: str, name: str = "") -> str:
 
 def cr_manifest(namespace: str, name: str) -> dict[str, Any]:
     return {
-        "apiVersion": "imagesync.apexnw.dev/v1alpha1",
+        "apiVersion": "imagesyncop.dev/v1alpha1",
         "kind": "ImageSync",
         "metadata": {"name": name, "namespace": namespace},
         "spec": {
