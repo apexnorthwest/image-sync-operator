@@ -43,7 +43,7 @@ pub fn command(spec: &ImageSyncSpec, config: &SkopeoConfig, debug: bool) -> Vec<
     let mut command = vec![
         "/bin/bash".to_string(),
         "-c".to_string(),
-        r#"printf '%s\n' "$1" >> /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem && shift && exec skopeo copy "$@""#.to_string(),
+        r#"(test -z "$1" || printf '%s\n' "$1" >> /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem) && shift && exec skopeo copy "$@""#.to_string(),
         "image-sync-operator".to_string(),
         config.ca_trust_bundle.clone().unwrap_or_default(),
         "--src-cert-dir".to_string(),

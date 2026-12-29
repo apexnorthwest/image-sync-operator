@@ -69,10 +69,27 @@ jobs:
           archive="$RUNNER_TEMP/chart-release/$name-$version.tgz"
           test -f "$archive"
           test -f pages/charts/index.yaml
-          if [[ -f "pages/charts/$name-$version.tgz" ]] && ! cmp -s "$archive" "pages/charts/$name-$version.tgz"; then
-            echo "::error::The Pages branch already contains a different chart for version $version"
-            exit 1
-          fi
+          python3 - "$archive" "pages/charts/$name-$version.tgz" <<'PY'
+          import sys
+          import tarfile
+          from pathlib import Path
+          from shutil import copyfile
+
+          def contents(path):
+              with tarfile.open(path, "r:gz") as chart:
+                  entries = {}
+                  for member in chart:
+                      if not member.isfile() or member.name in entries:
+                          raise SystemExit("::error::Unexpected chart archive entry")
+                      entries[member.name] = chart.extractfile(member).read()
+                  return entries
+
+          archive, published = map(Path, sys.argv[1:])
+          if published.is_file():
+              if contents(archive) != contents(published):
+                  raise SystemExit("::error::The Pages branch already contains a different chart for this version")
+              copyfile(published, archive)
+          PY
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"

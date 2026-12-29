@@ -5,8 +5,9 @@
 versions before this one are not fully supported. You will have to uninstall and reinstall
 the operator and all CRDs and CRs to use imagesyncop.dev/v1beta1 to maintain function.
 
-You *can* upgrade the operator in place using a helm upgrade but it will delete all
-ImageSync CRs from your cluster so you should back them up before the upgrade.
+An in-place `helm upgrade` installs the new CRD but does not migrate or remove
+ImageSync CRs under the old API group. Back them up, recreate them using
+`imagesyncop.dev/v1beta1`, and explicitly clean up the old CRD and its workloads.
 
 Despite that, we strongly recommend upgrading as many bugs were fixed in this release with
 regards to the chart and job processor.
