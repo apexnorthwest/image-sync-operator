@@ -50,7 +50,7 @@ def manifest(kind: str, name: str, **fields: Any) -> dict[str, Any]:
         "Job": "batch/v1",
         "ClusterRole": "rbac.authorization.k8s.io/v1",
         "ClusterRoleBinding": "rbac.authorization.k8s.io/v1",
-        "ImageSync": "imagesyncop.dev/v1alpha1",
+        "ImageSync": "imagesyncop.dev/v1beta1",
     }
     return {"apiVersion": versions[kind], "kind": kind, "metadata": {"name": name}, **fields}
 

@@ -23,7 +23,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 IMAGE = "registry.k8s.io/kwok/cluster:v0.8.0-k8s.v1.36.1"
-API = "/apis/imagesyncop.dev/v1alpha1"
+API = "/apis/imagesyncop.dev/v1beta1"
 OPERATOR_NAMESPACE = "operator"
 
 
@@ -159,7 +159,7 @@ def cr_path(namespace: str, name: str = "") -> str:
 
 def cr_manifest(namespace: str, name: str) -> dict[str, Any]:
     return {
-        "apiVersion": "imagesyncop.dev/v1alpha1",
+        "apiVersion": "imagesyncop.dev/v1beta1",
         "kind": "ImageSync",
         "metadata": {"name": name, "namespace": namespace},
         "spec": {

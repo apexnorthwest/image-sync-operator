@@ -73,7 +73,7 @@
 //! The following is an example of an ImageSync:
 //! ```yaml
 //! ---
-//! apiVersion: imagesyncop.dev/v1alpha1
+//! apiVersion: imagesyncop.dev/v1beta1
 //! kind: ImageSync
 //! metadata:
 //!   name: alpine-latest

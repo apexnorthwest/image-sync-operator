@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 #[kube(
     kind = "ImageSync",
     group = "imagesyncop.dev",
-    version = "v1alpha1",
+    version = "v1beta1",
     namespaced
 )]
 #[kube(status = "ImageSyncStatus")]

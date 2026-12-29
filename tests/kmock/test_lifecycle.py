@@ -172,7 +172,7 @@ async def test_deleting_the_imagesync_removes_job_and_cronjob(
     cronjob = cronjob_of(cluster)
     assert owner is not None and job is not None and cronjob is not None
     expected_ref = {
-        "apiVersion": "imagesyncop.dev/v1alpha1",
+        "apiVersion": "imagesyncop.dev/v1beta1",
         "kind": "ImageSync",
         "name": "alpine",
         "uid": owner["metadata"]["uid"],
