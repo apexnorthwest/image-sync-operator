@@ -2,6 +2,15 @@ apiVersion: v1
 entries:
   image-sync-operator:
   - apiVersion: v2
+    appVersion: 0.3.0
+    created: "2027-01-02T01:23:37.592928822Z"
+    description: A Helm chart for the image sync operator
+    digest: 86c2bfb1547c39f7adffdd791f9dc4c782184d9d3e2ac74f21fc017f74409dfd
+    name: image-sync-operator
+    urls:
+    - https://apexnorthwest.github.io/image-sync-operator/charts/image-sync-operator-0.3.0.tgz
+    version: 0.3.0
+  - apiVersion: v2
     appVersion: 0.2.1
     created: "2026-11-27T21:29:51.945635041-07:00"
     description: A Helm chart for the image sync operator
@@ -19,4 +28,4 @@ entries:
     urls:
     - image-sync-operator-0.1.1.tgz
     version: 0.1.1
-generated: "2026-11-27T21:29:51.945315756-07:00"
+generated: "2027-01-02T01:23:37.592544281Z"
