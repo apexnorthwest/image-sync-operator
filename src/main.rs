@@ -387,7 +387,7 @@ async fn reconcile(obj: Arc<ImageSync>, _ctx: Arc<()>) -> Result<Action> {
             name, namespace
         );
         // Spec has changed, reset status and delete any job or cronjob that might exist
-        reconciler::reset_to_not_accepted(&obj, &client, false).await?;
+        reconciler::reset_to_not_accepted(&obj, &client, !skopeo::valid_command_inputs(&obj.spec)).await?;
         // Run acceptance checks on the new spec and update status accordingly
         if reconciler::acceptance_checks(&obj, &client).await? {
             // Immediate requeue to process the new spec

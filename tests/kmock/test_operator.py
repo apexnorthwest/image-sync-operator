@@ -99,7 +99,7 @@ async def test_cluster_scope_watches_every_namespace(cluster: FakeCluster, api: 
 async def test_multiple_watched_namespaces_are_all_served(
     cluster: FakeCluster, api: ApiClient, start_operator: StartOperator
 ) -> None:
-    operator = await start_operator(default_config(watched_namespaces=[NAMESPACE, "team-a", "team-b"]))
+    operator = await start_operator(default_config(watched_namespaces=["team-a", "team-b"]))
     for namespace in (NAMESPACE, "team-a", "team-b"):
         await api.create("imagesyncs", namespace, imagesync("sync", namespace=namespace))
     for namespace in (NAMESPACE, "team-a", "team-b"):
