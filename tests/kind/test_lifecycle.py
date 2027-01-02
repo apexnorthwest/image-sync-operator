@@ -36,7 +36,7 @@ def test_spec_change_reruns_job_and_updates_schedule(cluster: KindCluster, names
         return job if job and job["metadata"]["uid"] != original["metadata"]["uid"] else None
 
     job = wait_for(replacement, "replacement one-shot Job")
-    assert replacement_destination in job["spec"]["template"]["spec"]["containers"][0]["command"][2]
+    assert f"docker://{replacement_destination}" in job["spec"]["template"]["spec"]["containers"][0]["command"]
 
     def updated_cron() -> dict[str, Any] | None:
         obj = cluster.get("cronjob", "imagesync-sync", namespace)

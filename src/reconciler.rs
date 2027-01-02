@@ -6,8 +6,9 @@ Utility functions for the reconciler loop.
 
 use crate::error::OpError;
 use crate::imagesync::{ImageSync, ImageSyncSpec, ImageSyncStatus};
+use crate::skopeo;
 use k8s_openapi::api::batch::v1::Job;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
 use kube::api::PostParams;
 use kube::{Api, Client};
 use regex::Regex;
@@ -90,7 +91,11 @@ pub async fn update_status(
 /// When the ImageSync spec has changed, we need to reset the status to not accepted.
 ///
 /// This function simply calls the update_status function with the appropriate values to reset the status to not accepted.
-pub async fn reset_to_not_accepted(obj: &ImageSync, client: &Client) -> Result<(), OpError> {
+pub async fn reset_to_not_accepted(
+    obj: &ImageSync,
+    client: &Client,
+    only_owned: bool,
+) -> Result<(), OpError> {
     let is_name = obj.metadata.name.as_ref().unwrap();
     println!("Resetting ImageSync {} to not accepted", is_name);
     let basename = if is_name.len() > 50 {
@@ -105,7 +110,11 @@ pub async fn reset_to_not_accepted(obj: &ImageSync, client: &Client) -> Result<(
     );
     let resource_name = format!("imagesync-{}", basename);
     let job_exists = match jobs.get(&resource_name).await {
-        Ok(_) => true,
+        Ok(job) if !only_owned || owned_by_imagesync(&job.metadata, obj) => true,
+        Ok(_) => {
+            eprintln!("Not deleting job {resource_name}: its owner does not match the ImageSync");
+            false
+        }
         Err(kube::Error::Api(error)) if error.code == 404 => false,
         Err(error) => return Err(error.into()),
     };
@@ -117,7 +126,13 @@ pub async fn reset_to_not_accepted(obj: &ImageSync, client: &Client) -> Result<(
         jobs.delete(&resource_name, &Default::default()).await?;
     }
     let cronjob_exists = match cronjobs.get(&resource_name).await {
-        Ok(_) => true,
+        Ok(cronjob) if !only_owned || owned_by_imagesync(&cronjob.metadata, obj) => true,
+        Ok(_) => {
+            eprintln!(
+                "Not deleting cronjob {resource_name}: its owner does not match the ImageSync"
+            );
+            false
+        }
         Err(kube::Error::Api(error)) if error.code == 404 => false,
         Err(error) => return Err(error.into()),
     };
@@ -138,6 +153,19 @@ pub async fn reset_to_not_accepted(obj: &ImageSync, client: &Client) -> Result<(
     )
     .await?;
     Ok(())
+}
+
+fn owned_by_imagesync(metadata: &ObjectMeta, obj: &ImageSync) -> bool {
+    obj.metadata.uid.as_ref().is_some_and(|uid| {
+        metadata
+            .owner_references
+            .as_ref()
+            .is_some_and(|references| {
+                references
+                    .iter()
+                    .any(|reference| reference.uid == *uid && reference.controller == Some(true))
+            })
+    })
 }
 
 /// Run acceptance checks on the ImageSync spec.
@@ -221,18 +249,23 @@ pub async fn acceptance_checks(obj: &ImageSync, client: &Client) -> Result<bool,
     }
 
     // Acceptance check for the source image URL
-    if !Regex::new(r"^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9\-]*[A-Za-z0-9])(:[0-9]+)?/[a-zA-Z0-9_\-\.]+/[a-zA-Z0-9_\-\.]+(:[a-zA-Z0-9_\-\.]{1,128}|@sha256:[a-f0-9]+)").unwrap().is_match(&obj.spec.source.image) {
+    if !skopeo::valid_source(&obj.spec.source.image) {
         println!("Source image URL {} is invalid", obj.spec.source.image);
         source_image_okay = false;
     }
 
     // Acceptance check for the destination image URL
-    if !Regex::new(r"^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9\-]*[A-Za-z0-9])(:[0-9]+)?/[a-zA-Z0-9_\-\.]+/[a-zA-Z0-9_\-\.]+(:[a-zA-Z0-9_\-\.]{1,128})").unwrap().is_match(&obj.spec.destination.image) {
-        println!("Destination image URL {} is invalid", obj.spec.destination.image);
+    if !skopeo::valid_destination(&obj.spec.destination.image) {
+        println!(
+            "Destination image URL {} is invalid",
+            obj.spec.destination.image
+        );
         dest_image_okay = false;
     }
 
     // Determine if the ImageSync configuration is accepted and render the message accordingly
+    let extra_arguments_okay =
+        skopeo::valid_extra_arguments(obj.spec.extra_skopeo_arguments.as_deref());
     let mut accepted = true;
     let mut accepted_message = String::from("ImageSync configuration is valid");
     if !source_secret_okay
@@ -240,6 +273,7 @@ pub async fn acceptance_checks(obj: &ImageSync, client: &Client) -> Result<bool,
         || !cron_schedule_okay
         || !source_image_okay
         || !dest_image_okay
+        || !extra_arguments_okay
     {
         accepted = false;
         accepted_message = String::from("ImageSync configuration is invalid: ");
@@ -260,6 +294,9 @@ pub async fn acceptance_checks(obj: &ImageSync, client: &Client) -> Result<bool,
         }
         if !dest_image_okay {
             accepted_message.push_str("Destination image URL is invalid. ");
+        }
+        if !extra_arguments_okay {
+            accepted_message.push_str("Extra Skopeo arguments are invalid; use --flag or --flag=value without shell special characters. ");
         }
     }
 

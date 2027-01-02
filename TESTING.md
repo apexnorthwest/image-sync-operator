@@ -24,6 +24,7 @@ A fake-cluster test suite that runs the real operator binary against a KMock-bas
 
 - Jobs and CronJobs are driven by tests patching their status
 - Simulates background collection of same-namespace Jobs/CronJobs when ImageSync owner is deleted
+- Exercises leader takeover and shutdown on lease loss, renewal errors, conflicts, and stalled lease requests
 - Does NOT emulate all Kubernetes garbage-collection policies
 - Fast execution (suitable for CI and local development)
 

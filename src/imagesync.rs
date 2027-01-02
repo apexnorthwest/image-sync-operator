@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 #[derive(CustomResource, Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[kube(
     kind = "ImageSync",
-    group = "imagesync.apexnw.dev",
-    version = "v1alpha1",
+    group = "imagesyncop.dev",
+    version = "v1beta1",
     namespaced
 )]
 #[kube(status = "ImageSyncStatus")]

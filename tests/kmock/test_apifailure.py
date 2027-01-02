@@ -211,7 +211,7 @@ async def test_spec_change_cleanup_retries_api_errors(
         desc="replacement job after cleanup retry",
         operator=operator,
     )
-    assert destination in job["spec"]["template"]["spec"]["containers"][0]["command"][2]
+    assert f"docker://{destination}" in job["spec"]["template"]["spec"]["containers"][0]["command"]
 
 
 async def test_cronjob_list_failure_recovers(cluster: FakeCluster, api: ApiClient, operator: OperatorProcess) -> None:

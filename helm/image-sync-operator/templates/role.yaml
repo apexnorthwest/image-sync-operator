@@ -10,10 +10,10 @@ metadata:
     app.kubernetes.io/instance: {{ .Release.Name }}
     app.kubernetes.io/version: {{ .Chart.AppVersion }}
 rules:
-  - apiGroups: ["imagesync.apexnw.dev"]
+  - apiGroups: ["imagesyncop.dev"]
     resources: ["imagesyncs"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["imagesync.apexnw.dev"]
+  - apiGroups: ["imagesyncop.dev"]
     resources: ["imagesyncs/status"]
     verbs: ["get", "update", "patch"]
   # The operator needs to be able to read secrets to perform validation

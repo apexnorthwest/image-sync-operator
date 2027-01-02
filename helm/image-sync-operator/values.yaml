@@ -1,12 +1,16 @@
 ---
 # Settings for the image-sync-operator Helm chart
 
+# Should we manage the CRD using this helm release?
+# If this is set to false you must install the crd manually
+install_crds: true
+
 # Settings related to the operator's image
 operator:
   # Image url to pull from
   image: 
     repository: "ghcr.io/apexnorthwest/image-sync-operator"
-    tag: "0.2.1"
+    tag: "" # Defaults to the chart's app version
     pullPolicy: "IfNotPresent"
   # Enable for debug logging
   debug: false

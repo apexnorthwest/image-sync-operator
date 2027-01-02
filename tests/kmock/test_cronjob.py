@@ -37,7 +37,7 @@ async def test_cronjob_is_created_after_first_success(cluster: FakeCluster, api:
     await make_ready(cluster, api, operator, cronSchedule=SCHEDULE, allArchitectures=True)
     cronjob = await _cronjob(cluster, operator)
     assert cronjob["metadata"]["name"] == "imagesync-alpine"
-    assert cronjob["metadata"]["labels"] == {"imagesync.apexnw.dev/imagesync-cron": "alpine"}
+    assert cronjob["metadata"]["labels"] == {"imagesyncop.dev/imagesync-cron": "alpine"}
     assert cronjob["spec"]["schedule"] == SCHEDULE
     job_spec = cronjob["spec"]["jobTemplate"]["spec"]
     assert job_spec["backoffLimit"] == 4
@@ -45,11 +45,14 @@ async def test_cronjob_is_created_after_first_success(cluster: FakeCluster, api:
     assert pod["restartPolicy"] == "Never"
     container = pod["containers"][0]
     assert container["image"] == "quay.io/skopeo/stable:test"
-    assert "--all" in container["command"][2]
-    assert (
-        "docker://registry.example.com/library/alpine:3.20 docker://mirror.example.com/library/alpine:3.20"
-        in container["command"][2]
-    )
+    assert "--all" in container["command"]
+    assert container["command"][-2:] == [
+        "docker://registry.example.com/library/alpine:3.20",
+        "docker://mirror.example.com/library/alpine:3.20",
+    ]
+    job = job_of(cluster)
+    assert job is not None
+    assert container["command"] == job["spec"]["template"]["spec"]["containers"][0]["command"]
 
 
 async def test_cronjob_carries_credentials(cluster: FakeCluster, api: ApiClient, operator: OperatorProcess) -> None:
@@ -61,9 +64,9 @@ async def test_cronjob_carries_credentials(cluster: FakeCluster, api: ApiClient,
     volumes = {v["name"]: v for v in pod["volumes"]}
     assert volumes["creds-src"]["secret"]["secretName"] == "src-creds"
     assert volumes["creds-dest"]["secret"]["secretName"] == "dst-creds"
-    script = pod["containers"][0]["command"][2]
-    assert "--src-authfile" in script
-    assert "--dest-authfile" in script
+    command = pod["containers"][0]["command"]
+    assert "--src-authfile" in command
+    assert "--dest-authfile" in command
 
 
 async def test_cronjob_waits_for_the_one_shot_job(cluster: FakeCluster, api: ApiClient, operator: OperatorProcess) -> None:
@@ -207,11 +210,11 @@ async def test_destination_change_updates_the_cronjob(cluster: FakeCluster, api:
     code, body = await api.patch("imagesyncs", NAMESPACE, "alpine", {"spec": {"destination": {"image": new_dest}}})
     assert code == 200, body
     job = await _complete_replacement_job(cluster, api, operator, original_job["metadata"]["uid"])
-    assert new_dest in job["spec"]["template"]["spec"]["containers"][0]["command"][2]
+    assert f"docker://{new_dest}" in job["spec"]["template"]["spec"]["containers"][0]["command"]
     await wait_for(
         lambda: (
             (c := cronjob_of(cluster)) is not None
-            and new_dest in c["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["command"][2]
+            and f"docker://{new_dest}" in c["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["command"]
         ),
         desc="cronjob picks up new destination",
         operator=operator,
@@ -222,7 +225,7 @@ async def test_cronjob_for_long_names_is_truncated(cluster: FakeCluster, api: Ap
     name = "c" * 45 + "-" + "d" * 30
     await make_ready(cluster, api, operator, name, cronSchedule=SCHEDULE)
     cronjob = await wait_for(lambda: cluster.stored("cronjobs", NAMESPACE, job_name(name)), desc="cronjob", operator=operator)
-    assert cronjob["metadata"]["labels"]["imagesync.apexnw.dev/imagesync-cron"] == name[:50]
+    assert cronjob["metadata"]["labels"]["imagesyncop.dev/imagesync-cron"] == name[:50]
 
 
 async def test_scheduled_sync_still_runs_a_one_shot_first(

@@ -6,6 +6,7 @@
 use crate::config::SkopeoConfig;
 use crate::error::{OpError, Result};
 use crate::imagesync::ImageSync;
+use crate::skopeo;
 use k8s_openapi::api::batch::v1::{Job, JobSpec};
 use k8s_openapi::api::core::v1::{
     Container, PodSpec, PodTemplateSpec, SecretVolumeSource, Volume, VolumeMount,
@@ -59,7 +60,7 @@ pub async fn get_job_for_imagesync(
     let joblist = jobs
         .list(
             &kube::api::ListParams::default()
-                .labels(&format!("imagesync.apexnw.dev/imagesync={}", basename)),
+                .labels(&format!("imagesyncop.dev/imagesync={}", basename)),
         )
         .await;
     let joblist = match joblist {
@@ -107,22 +108,7 @@ pub async fn create_job(
         obj.metadata.name.as_ref().unwrap()
     );
     let mut containers = Vec::<Container>::new();
-    let mut command: Vec<String> = Vec::<String>::new();
-    command.push("/bin/bash".to_string());
-    command.push("-c".to_string());
-    command.push(r#"cat >> /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem <<EOF
-{ca_trust_bundle}
-EOF
-skopeo copy --src-cert-dir /etc/pki/ca-trust/extracted/pem --dest-cert-dir /etc/pki/ca-trust/extracted/pem {debug} {preserve_digests} {all_architectures} {src_options} {dest_options} {extra_arguments} docker://{src} docker://{dest}"#
-                    .replace("{debug}", if debug { "--debug" } else { "" })
-                    .replace("{ca_trust_bundle}", config.ca_trust_bundle.as_ref().map_or("", |s| s))
-                    .replace("{preserve_digests}", if obj.spec.preserve_digests.unwrap_or(false) { "--preserve-digests" } else { "" })
-                    .replace("{all_architectures}", if obj.spec.all_architectures.unwrap_or(false) { "--all" } else { "" })
-                    .replace("{src_options}", if obj.spec.source.registry_login_secret.is_some() { "--src-authfile /creds/src/.dockerconfigjson" } else { "" })
-                    .replace("{dest_options}", if obj.spec.destination.registry_login_secret.is_some() { "--dest-authfile /creds/dest/.dockerconfigjson" } else { "" })
-                    .replace("{src}", &obj.spec.source.image)
-                    .replace("{dest}", &obj.spec.destination.image)
-                    .replace("{extra_arguments}", obj.spec.extra_skopeo_arguments.as_ref().map_or("", |s| s)));
+    let command = skopeo::command(&obj.spec, config, debug);
     containers.push(Container {
         name: "skopeo".to_string(),
         image: Some(config.image.clone()),
@@ -149,7 +135,7 @@ skopeo copy --src-cert-dir /etc/pki/ca-trust/extracted/pem --dest-cert-dir /etc/
             name: Some(format!("imagesync-{}", basename)),
             owner_references: Some(vec![obj.controller_reference()?]),
             labels: Some(BTreeMap::from([(
-                "imagesync.apexnw.dev/imagesync".to_string(),
+                "imagesyncop.dev/imagesync".to_string(),
                 basename.clone(),
             )])),
             ..Default::default()
@@ -158,7 +144,7 @@ skopeo copy --src-cert-dir /etc/pki/ca-trust/extracted/pem --dest-cert-dir /etc/
             template: PodTemplateSpec {
                 metadata: Some(ObjectMeta {
                     labels: Some(BTreeMap::from([(
-                        "imagesync.apexnw.dev/imagesync".to_string(),
+                        "imagesyncop.dev/imagesync".to_string(),
                         basename.clone(),
                     )])),
                     ..Default::default()

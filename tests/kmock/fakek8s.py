@@ -27,15 +27,15 @@ from kmock._internal.references import ResourceInfo
 
 CRD_PATH = pathlib.Path(__file__).resolve().parents[2] / "crds" / "imagesyncs.yaml"
 
-GROUP = "imagesync.apexnw.dev"
-IMAGESYNCS = resource(GROUP, "v1alpha1", "imagesyncs")
+GROUP = "imagesyncop.dev"
+IMAGESYNCS = resource(GROUP, "v1beta1", "imagesyncs")
 JOBS = resource("batch", "v1", "jobs")
 CRONJOBS = resource("batch", "v1", "cronjobs")
 SECRETS = resource("", "v1", "secrets")
 LEASES = resource("coordination.k8s.io", "v1", "leases")
 
 PATHS = {
-    "imagesyncs": f"/apis/{GROUP}/v1alpha1",
+    "imagesyncs": f"/apis/{GROUP}/v1beta1",
     "jobs": "/apis/batch/v1",
     "cronjobs": "/apis/batch/v1",
     "secrets": "/api/v1",

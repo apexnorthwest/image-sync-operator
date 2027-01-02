@@ -105,7 +105,7 @@ def test_authenticated_registry_copy(
     job = cluster.get_wait("job", "imagesync-sync", namespace)
     assert ("--src-authfile" if target == "source" else "--dest-authfile") in job["spec"]["template"]["spec"]["containers"][0][
         "command"
-    ][2]
+    ]
     if target == "destination":
         cluster.run_skopeo(
             ["inspect", "--tls-verify=false", "--authfile", "/auth/.dockerconfigjson", f"docker://{destination}"],

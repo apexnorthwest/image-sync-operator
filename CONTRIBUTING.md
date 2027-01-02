@@ -74,10 +74,38 @@ things in life, balance is important.
 By way of disclosure, the primary maintainers of this project use ai assisted
 tooling to improve autocompletion, bug hunting, and boilerplate creation.
 It is also used to find missing test coverage and help write tests. All core
-application logic is human designed and written.
+application logic is human designed and written. AI has begun to be used to assist
+in providing extra review of pull requests in addition to human review to help reduce
+missed regressions.
 
 ### Opening a Pull Request
 Your pull request should explain what problem you're trying to solve and link to an
 Issue if there's one that you expect to be fixed by the change. If it's a new feature,
 you must provide background on why the feature is needed and an example of both the
 problem and how to use the new feature.
+
+### Publishing a release chart
+The `Release Helm chart` workflow runs on a `vMAJOR.MINOR.PATCH` tag. The chart
+version and appVersion must match the tag. It publishes the same chart archive to
+`oci://ghcr.io/apexnorthwest/charts` and the `gh-pages` chart repository, signs
+the OCI manifest with Cosign and the Pages archive with a detached PGP signature.
+It runs independently of the container image release workflow, so check that both
+workflows succeed before announcing a release.
+
+Configure these repository Actions secrets before tagging:
+
+- `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD`: the existing image-signing key and
+  its password, matching `cosign.pub`.
+- `PGP_PRIVATE_KEY`: ASCII-armored private key for the public key in
+  `releases.asc`; `PGP_PASSPHRASE`: its passphrase (empty for an unencrypted key).
+- `PAGES_DEPLOY_TOKEN`: a dedicated token with contents write access to this
+  repository and permission to push `gh-pages`. A fine-grained PAT must have
+  repository Contents read and write permissions. A separate token is needed
+  because a `GITHUB_TOKEN` push does not trigger a branch-based Pages deployment.
+
+The workflow uses `GITHUB_TOKEN` for GHCR; ensure the chart package is linked to
+the repository and is publicly visible. Pages must be configured to deploy from
+the root of `gh-pages`. Branch protection must allow the Pages token to push.
+Publishing to the two destinations is not atomic; if a run fails, check both
+destinations and rerun the workflow. A different archive for an already-published
+Pages version is rejected rather than overwritten.
